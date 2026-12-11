@@ -152,11 +152,11 @@ resource "aws_security_group" "application" {
   }
 
   ingress {
-    description     = "Internal service traffic between OrderFlow tasks."
-    from_port       = 3002
-    to_port         = 3004
-    protocol        = "tcp"
-    self            = true
+    description = "Internal service traffic between OrderFlow tasks."
+    from_port   = 3002
+    to_port     = 3004
+    protocol    = "tcp"
+    self        = true
   }
 
   egress {
@@ -193,27 +193,27 @@ resource "aws_db_subnet_group" "main" {
 }
 
 resource "aws_db_instance" "postgres" {
-  identifier                  = "${local.name}-postgres"
-  engine                      = "postgres"
-  instance_class              = var.db_instance_class
-  allocated_storage           = var.db_allocated_storage
-  max_allocated_storage       = var.db_max_allocated_storage
-  storage_type                = "gp3"
-  storage_encrypted           = true
-  db_name                     = var.db_name
-  username                    = var.db_username
-  password                    = random_password.database.result
-  port                        = 5432
-  multi_az                    = true
-  db_subnet_group_name        = aws_db_subnet_group.main.name
-  vpc_security_group_ids      = [aws_security_group.database.id]
-  publicly_accessible         = false
-  backup_retention_period     = var.db_backup_retention_days
-  deletion_protection         = true
-  skip_final_snapshot         = false
-  final_snapshot_identifier   = "${local.name}-postgres-final"
-  auto_minor_version_upgrade  = true
-  copy_tags_to_snapshot       = true
+  identifier                 = "${local.name}-postgres"
+  engine                     = "postgres"
+  instance_class             = var.db_instance_class
+  allocated_storage          = var.db_allocated_storage
+  max_allocated_storage      = var.db_max_allocated_storage
+  storage_type               = "gp3"
+  storage_encrypted          = true
+  db_name                    = var.db_name
+  username                   = var.db_username
+  password                   = random_password.database.result
+  port                       = 5432
+  multi_az                   = true
+  db_subnet_group_name       = aws_db_subnet_group.main.name
+  vpc_security_group_ids     = [aws_security_group.database.id]
+  publicly_accessible        = false
+  backup_retention_period    = var.db_backup_retention_days
+  deletion_protection        = true
+  skip_final_snapshot        = false
+  final_snapshot_identifier  = "${local.name}-postgres-final"
+  auto_minor_version_upgrade = true
+  copy_tags_to_snapshot      = true
 
   tags = { Name = "${local.name}-postgres" }
 }
@@ -463,8 +463,8 @@ resource "aws_iam_role_policy" "read_database_url" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect   = "Allow"
-      Action   = ["secretsmanager:GetSecretValue"]
+      Effect = "Allow"
+      Action = ["secretsmanager:GetSecretValue"]
       Resource = compact([
         aws_secretsmanager_secret.database_url.arn,
         var.payment_secrets_arn != "" ? var.payment_secrets_arn : null,
@@ -489,8 +489,8 @@ resource "aws_iam_role_policy" "application_access" {
     Version = "2012-10-17"
     Statement = [
       {
-        Effect   = "Allow"
-        Action   = ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueAttributes", "sqs:GetQueueUrl"]
+        Effect = "Allow"
+        Action = ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueAttributes", "sqs:GetQueueUrl"]
         Resource = [
           aws_sqs_queue.payments.arn,
           aws_sqs_queue.notifications.arn,
@@ -585,9 +585,9 @@ resource "aws_ecs_task_definition" "payment" {
   task_role_arn            = aws_iam_role.task.arn
 
   container_definitions = jsonencode([{
-    name      = "payment-service"
-    image     = var.payment_container_image
-    essential = true
+    name         = "payment-service"
+    image        = var.payment_container_image
+    essential    = true
     portMappings = [{ containerPort = 3002, hostPort = 3002, protocol = "tcp" }]
     environment = [
       { name = "PORT", value = "3002" },
@@ -622,9 +622,9 @@ resource "aws_ecs_task_definition" "notification" {
   task_role_arn            = aws_iam_role.task.arn
 
   container_definitions = jsonencode([{
-    name      = "notification-service"
-    image     = var.notification_container_image
-    essential = true
+    name         = "notification-service"
+    image        = var.notification_container_image
+    essential    = true
     portMappings = [{ containerPort = 3003, hostPort = 3003, protocol = "tcp" }]
     environment = [
       { name = "PORT", value = "3003" },
@@ -656,9 +656,9 @@ resource "aws_ecs_task_definition" "outbox" {
   task_role_arn            = aws_iam_role.task.arn
 
   container_definitions = jsonencode([{
-    name      = "outbox-worker"
-    image     = var.outbox_container_image
-    essential = true
+    name         = "outbox-worker"
+    image        = var.outbox_container_image
+    essential    = true
     portMappings = [{ containerPort = 3004, hostPort = 3004, protocol = "tcp" }]
     environment = [
       { name = "PORT", value = "3004" },
