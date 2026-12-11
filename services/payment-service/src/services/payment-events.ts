@@ -203,7 +203,6 @@ async function applyGatewayEvent(client: PoolClient, event: GatewayEvent): Promi
      WHERE id = $1 AND status <> 'SUCCEEDED'`,
     [payment.id, String(paymentEntity?.error_description ?? 'Payment failed').slice(0, 2000)],
   );
-  await releasePendingOrder(client, payment.tenant_id, payment.order_id, 'FAILED');
 }
 
 export function webhookStatusCode(error: unknown): number {

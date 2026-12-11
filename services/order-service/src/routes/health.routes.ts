@@ -1,4 +1,4 @@
-﻿import { Router } from 'express';
+import { Router } from 'express';
 import { pool } from '../database/pool';
 import { asyncHandler } from '../middleware/async-handler';
 

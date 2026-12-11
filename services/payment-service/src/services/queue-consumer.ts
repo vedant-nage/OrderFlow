@@ -33,8 +33,12 @@ async function handleOrderCreated(event: QueueEvent): Promise<void> {
   }
 
   const client = await pool.connect();
+  let transactionOpen = false;
+  let payment: { id: string; gateway_order_ref: string | null; status: string } | undefined;
+  let order: { status: string; total_cents: string; currency: string } | undefined;
   try {
     await client.query('BEGIN');
+    transactionOpen = true;
     const orderResult = await client.query<{
       status: string;
       total_cents: string;
@@ -46,9 +50,10 @@ async function handleOrderCreated(event: QueueEvent): Promise<void> {
        FOR UPDATE`,
       [tenantId, orderId],
     );
-    const order = orderResult.rows[0];
+    order = orderResult.rows[0];
     if (!order || order.status !== 'PENDING') {
       await client.query('COMMIT');
+      transactionOpen = false;
       return;
     }
 
@@ -69,34 +74,58 @@ async function handleOrderCreated(event: QueueEvent): Promise<void> {
        FOR UPDATE`,
       [tenantId, orderId],
     );
-    const payment = paymentResult.rows[0];
+    payment = paymentResult.rows[0];
     if (!payment) {
       throw new Error(`Payment row was not created for order ${orderId}`);
     }
 
-    if (!payment.gateway_order_ref && payment.status === 'PENDING') {
-      const gatewayOrder = await createGatewayOrder({
-        orderId,
-        amountCents: Number(order.total_cents),
-        currency: order.currency.trim(),
-        tenantId,
-      });
-      await client.query(
-        `UPDATE payments
-         SET gateway_order_ref = $2, updated_at = NOW()
-         WHERE id = $1`,
-        [payment.id, gatewayOrder.id],
-      );
-    }
-
     await client.query('COMMIT');
-    logger.info({ orderId, tenantId }, 'Payment order prepared');
+    transactionOpen = false;
   } catch (error) {
-    await client.query('ROLLBACK');
+    if (transactionOpen) {
+      await client.query('ROLLBACK');
+    }
     throw error;
   } finally {
     client.release();
   }
+
+  if (!payment || !order || payment.gateway_order_ref || payment.status !== 'PENDING') {
+    return;
+  }
+
+  const gatewayOrder = await createGatewayOrder({
+    paymentId: payment.id,
+    orderId,
+    amountCents: Number(order.total_cents),
+    currency: order.currency.trim(),
+    tenantId,
+  });
+  const updateClient = await pool.connect();
+  let updateTransactionOpen = false;
+  try {
+    await updateClient.query('BEGIN');
+    updateTransactionOpen = true;
+    const updated = await updateClient.query(
+      `UPDATE payments
+       SET gateway_order_ref = $2, updated_at = NOW()
+       WHERE id = $1 AND gateway_order_ref IS NULL`,
+      [payment.id, gatewayOrder.id],
+    );
+    if (updated.rowCount !== 1) {
+      logger.warn({ paymentId: payment.id, orderId }, 'Gateway order reference was already set by another worker');
+    }
+    await updateClient.query('COMMIT');
+    updateTransactionOpen = false;
+  } catch (error) {
+    if (updateTransactionOpen) {
+      await updateClient.query('ROLLBACK');
+    }
+    throw error;
+  } finally {
+    updateClient.release();
+  }
+  logger.info({ orderId, tenantId, paymentId: payment.id }, 'Payment order prepared');
 }
 
 async function handleRefund(event: QueueEvent): Promise<void> {
@@ -105,10 +134,37 @@ async function handleRefund(event: QueueEvent): Promise<void> {
   if (!paymentId || !gatewayPaymentRef) {
     throw new Error('PAYMENT_REQUIRES_REFUND event is missing payment references');
   }
-  await refundPayment(gatewayPaymentRef);
+  const paymentResult = await pool.query<{ status: string }>(
+    'SELECT status FROM payments WHERE id = $1',
+    [paymentId],
+  );
+  const payment = paymentResult.rows[0];
+  if (!payment) {
+    throw new Error(`Payment ${paymentId} was not found for refund`);
+  }
+  if (payment.status === 'REFUNDED') {
+    return;
+  }
+
+  try {
+    await refundPayment(gatewayPaymentRef);
+  } catch (error) {
+    const message = error && typeof error === 'object'
+      ? [
+        'message' in error ? error.message : undefined,
+        'description' in error ? error.description : undefined,
+        'error' in error && error.error && typeof error.error === 'object'
+          && 'description' in error.error ? error.error.description : undefined,
+      ].filter((value): value is string => typeof value === 'string').join(' ')
+      : String(error);
+    if (!/already (?:been )?fully refunded/i.test(message)) {
+      throw error;
+    }
+    logger.info({ paymentId }, 'Payment was already fully refunded by the gateway');
+  }
   await pool.query(
     `UPDATE payments SET status = 'REFUNDED', updated_at = NOW()
-     WHERE id = $1 AND status = 'SUCCEEDED'`,
+     WHERE id = $1`,
     [paymentId],
   );
   logger.warn({ paymentId }, 'Late payment refunded because its order was no longer pending');

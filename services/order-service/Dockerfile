@@ -1,4 +1,4 @@
-﻿FROM node:20-alpine AS build
+FROM node:20-alpine AS build
 WORKDIR /app
 COPY services/order-service/package*.json ./
 COPY services/order-service/tsconfig.json ./

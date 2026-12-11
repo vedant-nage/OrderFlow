@@ -184,7 +184,9 @@ router.get('/:orderId', async (request, response, next) => {
     `SELECT payment.gateway_order_ref, payment.status, payment.amount_cents, payment.currency
      FROM payments payment
      JOIN orders ON orders.tenant_id = payment.tenant_id AND orders.id = payment.order_id
-     WHERE payment.tenant_id = $1 AND payment.order_id = $2`,
+     WHERE payment.tenant_id = $1 AND payment.order_id = $2
+     ORDER BY payment.attempt_number DESC
+     LIMIT 1`,
     [tenant.id, request.params.orderId],
   );
   const payment = paymentResult.rows[0];

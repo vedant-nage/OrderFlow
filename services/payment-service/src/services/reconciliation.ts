@@ -15,13 +15,16 @@ async function reconcileOnce(): Promise<void> {
     gateway: string;
     id: string;
   }>(
-    `SELECT id, gateway_order_ref, updated_at, gateway
-     FROM payments
-     WHERE status IN ('CREATED', 'PENDING', 'CANCELLED')
-       AND gateway_order_ref IS NOT NULL
-       AND updated_at >= NOW() - INTERVAL '24 hours'
-       AND COALESCE(reconciled_at, updated_at) < NOW() - INTERVAL '5 minutes'
-     ORDER BY COALESCE(reconciled_at, updated_at)
+    `SELECT payment.id, payment.gateway_order_ref, payment.updated_at, payment.gateway
+     FROM payments payment
+     JOIN orders ON orders.tenant_id = payment.tenant_id AND orders.id = payment.order_id
+     WHERE payment.status IN ('CREATED', 'PENDING', 'FAILED')
+       AND orders.status = 'PENDING'
+       AND orders.expires_at > NOW()
+       AND payment.gateway_order_ref IS NOT NULL
+       AND payment.updated_at >= NOW() - INTERVAL '24 hours'
+       AND COALESCE(payment.reconciled_at, payment.updated_at) < NOW() - INTERVAL '5 minutes'
+     ORDER BY COALESCE(payment.reconciled_at, payment.updated_at)
      LIMIT 20`,
   );
 
@@ -37,13 +40,12 @@ async function reconcileOnce(): Promise<void> {
           currency: string;
         }>;
       }).items ?? [];
-      const settled = payments.find((candidate) =>
-        candidate.status === 'captured' || candidate.status === 'failed',
-      );
+      const settled = payments.find((candidate) => candidate.status === 'captured')
+        ?? payments.find((candidate) => candidate.status === 'failed');
       if (!settled) {
         await pool.query(
           `UPDATE payments SET reconciled_at = NOW()
-           WHERE id = $1 AND status IN ('CREATED', 'PENDING', 'CANCELLED')`,
+           WHERE id = $1 AND status IN ('CREATED', 'PENDING', 'FAILED')`,
           [payment.id],
         );
         continue;
@@ -66,7 +68,7 @@ async function reconcileOnce(): Promise<void> {
       logger.error({ err: error, gatewayOrderRef: payment.gateway_order_ref }, 'Payment reconciliation failed');
       await pool.query(
         `UPDATE payments SET reconciled_at = NOW()
-         WHERE id = $1 AND status IN ('CREATED', 'PENDING', 'CANCELLED')`,
+         WHERE id = $1 AND status IN ('CREATED', 'PENDING', 'FAILED')`,
         [payment.id],
       );
     }

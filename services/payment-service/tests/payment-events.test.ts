@@ -1,6 +1,14 @@
 import { createHmac } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { verifyWebhookSignature } from '../src/services/payment-events';
+import { paymentStatusForTerminalStatus } from '../src/services/order-state';
+
+describe('payment status for terminal orders', () => {
+  it('maps expiry to CANCELLED and failure to FAILED', () => {
+    expect(paymentStatusForTerminalStatus('EXPIRED')).toBe('CANCELLED');
+    expect(paymentStatusForTerminalStatus('FAILED')).toBe('FAILED');
+  });
+});
 
 describe('Razorpay webhook signature verification', () => {
   afterEach(() => {

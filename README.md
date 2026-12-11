@@ -149,7 +149,8 @@ random bytes, and only SHA-256 hashes are stored. Order creation requires
   after successful processing.
 - Payment webhooks are HMAC-verified against the exact raw body and deduplicated
   by webhook event ID. A successful capture confirms a pending order; a failed
-  payment releases its reserved stock. Late captures enqueue a refund request.
+  payment attempt is recorded while the order remains pending for retry. Late
+  captures after expiry enqueue a refund request.
 - Pending orders expire after 15 minutes. A scheduled payment-service job
   expires orders and restores stock transactionally.
 - Razorpay pending payments are checked periodically against the gateway.

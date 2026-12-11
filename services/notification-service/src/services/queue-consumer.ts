@@ -40,8 +40,10 @@ async function handleEvent(raw: string): Promise<void> {
   }
 
   const client = await pool.connect();
+  let transactionOpen = false;
   try {
     await client.query('BEGIN');
+    transactionOpen = true;
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [event.id]);
     const alreadyProcessed = await client.query(
       `SELECT 1 FROM consumer_events
@@ -50,6 +52,7 @@ async function handleEvent(raw: string): Promise<void> {
     );
     if (alreadyProcessed.rowCount) {
       await client.query('COMMIT');
+      transactionOpen = false;
       return;
     }
 
@@ -87,6 +90,7 @@ async function handleEvent(raw: string): Promise<void> {
         [event.id],
       );
       await client.query('COMMIT');
+      transactionOpen = false;
       return;
     }
 
@@ -106,6 +110,7 @@ async function handleEvent(raw: string): Promise<void> {
         [event.id],
       );
       await client.query('COMMIT');
+      transactionOpen = false;
       logger.info({ eventId: event.id, orderId: event.payload.orderId }, 'Email delivery skipped');
       return;
     }
@@ -128,6 +133,7 @@ async function handleEvent(raw: string): Promise<void> {
         [event.id, error instanceof Error ? error.message.slice(0, 2000) : String(error)],
       );
       await client.query('COMMIT');
+      transactionOpen = false;
       throw error;
     }
     await client.query(
@@ -142,11 +148,11 @@ async function handleEvent(raw: string): Promise<void> {
       [event.id],
     );
     await client.query('COMMIT');
+    transactionOpen = false;
     logger.info({ eventId: event.id, orderId: event.payload.orderId }, 'Order notification sent');
   } catch (error) {
-    await client.query('ROLLBACK');
-    if (error instanceof Error && error.message.startsWith('Order ')) {
-      throw error;
+    if (transactionOpen) {
+      await client.query('ROLLBACK');
     }
     throw error;
   } finally {

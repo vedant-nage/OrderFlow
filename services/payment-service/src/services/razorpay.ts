@@ -10,6 +10,7 @@ export const razorpay = keyId && keySecret
 export const paymentProvider = process.env.PAYMENT_PROVIDER ?? (razorpay ? 'razorpay' : 'mock');
 
 export async function createGatewayOrder(input: {
+  paymentId: string;
   orderId: string;
   amountCents: number;
   currency: string;
@@ -25,7 +26,7 @@ export async function createGatewayOrder(input: {
   const created = await razorpay.orders.create({
     amount: input.amountCents,
     currency: input.currency,
-    receipt: input.orderId,
+    receipt: input.paymentId,
     notes: { tenantId: input.tenantId, orderId: input.orderId },
   });
   return { id: created.id };

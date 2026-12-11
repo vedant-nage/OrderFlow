@@ -1,4 +1,4 @@
-﻿import http from 'node:http';
+import http from 'node:http';
 import pino from 'pino';
 import { createApp } from './app';
 import { pool } from './database/pool';

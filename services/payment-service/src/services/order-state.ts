@@ -1,6 +1,12 @@
 import type { PoolClient } from 'pg';
 import { pool } from './database';
 
+export function paymentStatusForTerminalStatus(
+  terminalStatus: 'FAILED' | 'EXPIRED',
+): 'FAILED' | 'CANCELLED' {
+  return terminalStatus === 'EXPIRED' ? 'CANCELLED' : 'FAILED';
+}
+
 export async function releasePendingOrder(
   client: PoolClient,
   tenantId: string,
@@ -17,7 +23,7 @@ export async function releasePendingOrder(
   }
 
   const updated = await client.query(
-    `UPDATE orders SET status = $3, updated_at = NOW()
+    `UPDATE orders SET status = $3::order_status, updated_at = NOW()
      WHERE tenant_id = $1 AND id = $2 AND status = 'PENDING'`,
     [tenantId, orderId, terminalStatus],
   );
@@ -37,10 +43,10 @@ export async function releasePendingOrder(
   );
   await client.query(
     `UPDATE payments
-     SET status = CASE WHEN $3 = 'EXPIRED' THEN 'CANCELLED' ELSE 'FAILED' END,
+     SET status = $3::payment_status,
          updated_at = NOW()
      WHERE tenant_id = $1 AND order_id = $2 AND status IN ('CREATED', 'PENDING')`,
-    [tenantId, orderId, terminalStatus],
+    [tenantId, orderId, paymentStatusForTerminalStatus(terminalStatus)],
   );
 
   const eventType = terminalStatus === 'EXPIRED' ? 'ORDER_EXPIRED' : 'ORDER_FAILED';

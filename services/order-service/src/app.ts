@@ -1,4 +1,4 @@
-﻿import express from 'express';
+import express from 'express';
 import pinoHttp from 'pino-http';
 import { errorHandler } from './middleware/error-handler';
 import { metricsRegistry, requestMetrics } from './middleware/metrics';
