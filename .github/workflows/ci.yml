@@ -21,14 +21,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Order Service
-            path: services/order-service
-            lint: npm run lint
-            test: npm test
-          - name: Payment Service
-            path: services/payment-service
-            lint: ""
-            test: npm test
           - name: Notification Service
             path: services/notification-service
             lint: ""
@@ -61,6 +53,84 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Lint
+        if: matrix.lint != ''
+        run: npm run lint
+
+      - name: Test
+        if: matrix.test != ''
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Audit dependencies
+        run: npm audit --audit-level=high --registry=https://registry.npmjs.org/
+
+  database-checks:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Order Service
+            path: services/order-service
+            lint: npm run lint
+            test: npm test
+            migration_dependencies: false
+          - name: Payment Service
+            path: services/payment-service
+            lint: ""
+            test: npm test
+            migration_dependencies: true
+    defaults:
+      run:
+        working-directory: ${{ matrix.path }}
+    env:
+      DATABASE_URL: postgres://orderflow:orderflow@localhost:5432/orderflow
+      MIGRATIONS_DIR: ${{ github.workspace }}/database/migrations
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: orderflow
+          POSTGRES_PASSWORD: orderflow
+          POSTGRES_DB: orderflow
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U orderflow -d orderflow"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: ${{ matrix.path }}/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install migration runner dependencies
+        if: matrix.migration_dependencies
+        run: npm ci --prefix ../order-service
+
+      - name: Build migration runner
+        run: npm run build
+        working-directory: services/order-service
+
+      - name: Run database migrations
+        run: npm run db:migrate
+        working-directory: services/order-service
 
       - name: Lint
         if: matrix.lint != ''
