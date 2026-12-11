@@ -6,7 +6,7 @@ import {
 } from '@aws-sdk/client-sqs';
 import pino from 'pino';
 import { pool } from './database';
-import { createGatewayOrder, refundPayment } from './razorpay';
+import { createGatewayOrder, razorpay, refundPayment } from './razorpay';
 
 interface QueueEvent {
   id: string;
@@ -149,22 +149,23 @@ async function handleRefund(event: QueueEvent): Promise<void> {
   try {
     await refundPayment(gatewayPaymentRef);
   } catch (error) {
-    const message = error && typeof error === 'object'
-      ? [
-        'message' in error ? error.message : undefined,
-        'description' in error ? error.description : undefined,
-        'error' in error && error.error && typeof error.error === 'object'
-          && 'description' in error.error ? error.error.description : undefined,
-      ].filter((value): value is string => typeof value === 'string').join(' ')
-      : String(error);
-    if (!/already (?:been )?fully refunded/i.test(message)) {
+    if (!razorpay) {
+      throw error;
+    }
+    const gatewayPayment = await razorpay.payments.fetch(gatewayPaymentRef);
+    const refundedAmount = Number(gatewayPayment.amount_refunded ?? 0);
+    const paymentAmount = Number(gatewayPayment.amount);
+    if (
+      gatewayPayment.refund_status !== 'full' &&
+      refundedAmount < paymentAmount
+    ) {
       throw error;
     }
     logger.info({ paymentId }, 'Payment was already fully refunded by the gateway');
   }
   await pool.query(
     `UPDATE payments SET status = 'REFUNDED', updated_at = NOW()
-     WHERE id = $1`,
+     WHERE id = $1 AND status IN ('SUCCEEDED', 'CANCELLED')`,
     [paymentId],
   );
   logger.warn({ paymentId }, 'Late payment refunded because its order was no longer pending');

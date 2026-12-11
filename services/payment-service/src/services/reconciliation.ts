@@ -18,9 +18,10 @@ async function reconcileOnce(): Promise<void> {
     `SELECT payment.id, payment.gateway_order_ref, payment.updated_at, payment.gateway
      FROM payments payment
      JOIN orders ON orders.tenant_id = payment.tenant_id AND orders.id = payment.order_id
-     WHERE payment.status IN ('CREATED', 'PENDING', 'FAILED')
-       AND orders.status = 'PENDING'
-       AND orders.expires_at > NOW()
+     WHERE (
+         (payment.status IN ('CREATED', 'PENDING', 'FAILED') AND orders.status = 'PENDING')
+         OR payment.status = 'CANCELLED'
+       )
        AND payment.gateway_order_ref IS NOT NULL
        AND payment.updated_at >= NOW() - INTERVAL '24 hours'
        AND COALESCE(payment.reconciled_at, payment.updated_at) < NOW() - INTERVAL '5 minutes'
@@ -45,7 +46,7 @@ async function reconcileOnce(): Promise<void> {
       if (!settled) {
         await pool.query(
           `UPDATE payments SET reconciled_at = NOW()
-           WHERE id = $1 AND status IN ('CREATED', 'PENDING', 'FAILED')`,
+           WHERE id = $1 AND status IN ('CREATED', 'PENDING', 'FAILED', 'CANCELLED')`,
           [payment.id],
         );
         continue;
@@ -63,12 +64,16 @@ async function reconcileOnce(): Promise<void> {
       }
       const signature = createHmac('sha256', secret).update(rawBody).digest('hex');
       await processGatewayWebhook(rawBody, signature, `reconcile-${settled.id}`);
+      await pool.query(
+        'UPDATE payments SET reconciled_at = NOW() WHERE id = $1',
+        [payment.id],
+      );
       logger.info({ gatewayOrderRef: payment.gateway_order_ref, status: settled.status }, 'Payment reconciled');
     } catch (error) {
       logger.error({ err: error, gatewayOrderRef: payment.gateway_order_ref }, 'Payment reconciliation failed');
       await pool.query(
         `UPDATE payments SET reconciled_at = NOW()
-         WHERE id = $1 AND status IN ('CREATED', 'PENDING', 'FAILED')`,
+         WHERE id = $1 AND status IN ('CREATED', 'PENDING', 'FAILED', 'CANCELLED')`,
         [payment.id],
       );
     }

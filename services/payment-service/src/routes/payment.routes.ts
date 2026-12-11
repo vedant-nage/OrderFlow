@@ -117,8 +117,13 @@ router.post('/:orderId/mock-complete', async (request, response, next) => {
       currency: string;
     }>(
       `SELECT gateway_order_ref, amount_cents, currency
-       FROM payments
-       WHERE tenant_id = $1 AND order_id = $2 AND status = 'PENDING'`,
+       FROM payments payment
+       JOIN orders ON orders.tenant_id = payment.tenant_id AND orders.id = payment.order_id
+       WHERE payment.tenant_id = $1 AND payment.order_id = $2
+         AND payment.status IN ('PENDING', 'FAILED')
+         AND orders.status = 'PENDING'
+       ORDER BY payment.attempt_number DESC
+       LIMIT 1`,
       [tenant.id, orderId],
     );
     const payment = paymentResult.rows[0];
