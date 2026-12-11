@@ -1,0 +1,158 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Order Service
+            path: services/order-service
+            lint: npm run lint
+            test: npm test
+          - name: Payment Service
+            path: services/payment-service
+            lint: ""
+            test: npm test
+          - name: Notification Service
+            path: services/notification-service
+            lint: ""
+            test: ""
+          - name: Outbox Worker
+            path: services/outbox-worker
+            lint: ""
+            test: ""
+          - name: Admin Dashboard
+            path: apps/admin-dashboard
+            lint: ""
+            test: ""
+          - name: Demo Storefront
+            path: apps/demo-storefront
+            lint: ""
+            test: ""
+    defaults:
+      run:
+        working-directory: ${{ matrix.path }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: ${{ matrix.path }}/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        if: matrix.lint != ''
+        run: npm run lint
+
+      - name: Test
+        if: matrix.test != ''
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Audit dependencies
+        run: npm audit --audit-level=high --registry=https://registry.npmjs.org/
+
+  terraform:
+    name: Terraform format and validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Check formatting
+        run: terraform fmt -check -recursive infra/terraform
+
+      - name: Initialize providers
+        run: terraform -chdir=infra/terraform init -backend=false -input=false
+
+      - name: Validate configuration
+        run: terraform -chdir=infra/terraform validate
+
+  trivy:
+    name: Trivy filesystem and IaC scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Scan repository
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig,secret
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          format: table
+
+  container-build:
+    name: Build ${{ matrix.name }} image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Order Service
+            context: .
+            dockerfile: services/order-service/Dockerfile
+          - name: Payment Service
+            context: .
+            dockerfile: services/payment-service/Dockerfile
+          - name: Notification Service
+            context: .
+            dockerfile: services/notification-service/Dockerfile
+          - name: Outbox Worker
+            context: .
+            dockerfile: services/outbox-worker/Dockerfile
+          - name: Admin Dashboard
+            context: .
+            dockerfile: apps/admin-dashboard/Dockerfile
+          - name: Demo Storefront
+            context: .
+            dockerfile: apps/demo-storefront/Dockerfile
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          push: false
+          tags: orderflow/ci:${{ github.sha }}-${{ strategy.job-index }}

@@ -1,0 +1,30 @@
+.payment-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid #eeede5;
+  margin-top: 12px;
+  padding-top: 12px;
+  color: #62695d;
+  font-size: 9px;
+}
+
+.payment-status .dark-button {
+  height: 34px;
+  font-size: 9px;
+}
+
+.payment-hint {
+  margin: 10px 0 0;
+  color: #898d81;
+  font-size: 9px;
+  line-height: 1.6;
+}
+
+@media (max-width: 560px) {
+  .payment-status {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "orderflow",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "build": "npm run build:order && npm run build:payment && npm run build:notification && npm run build:outbox && npm run build:admin && npm run build:storefront",
+    "build:order": "npm --prefix services/order-service run build",
+    "dev": "npm --prefix services/order-service run dev",
+    "test": "npm run test:order && npm run test:payment",
+    "test:order": "npm --prefix services/order-service run test",
+    "test:payment": "npm --prefix services/payment-service run test",
+    "lint": "npm --prefix services/order-service run lint",
+    "audit": "npm --prefix services/order-service audit --audit-level=high --registry=https://registry.npmjs.org/ && npm --prefix services/payment-service audit --audit-level=high --registry=https://registry.npmjs.org/ && npm --prefix services/notification-service audit --audit-level=high --registry=https://registry.npmjs.org/ && npm --prefix services/outbox-worker audit --audit-level=high --registry=https://registry.npmjs.org/ && npm --prefix apps/admin-dashboard audit --audit-level=high --registry=https://registry.npmjs.org/ && npm --prefix apps/demo-storefront audit --audit-level=high --registry=https://registry.npmjs.org/",
+    "build:payment": "npm --prefix services/payment-service run build",
+    "build:notification": "npm --prefix services/notification-service run build",
+    "build:outbox": "npm --prefix services/outbox-worker run build",
+    "build:admin": "npm --prefix apps/admin-dashboard run build",
+    "build:storefront": "npm --prefix apps/demo-storefront run build"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
