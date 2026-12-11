@@ -1,5 +1,7 @@
 # OrderFlow
 
+[![CI](https://github.com/vedant-nage/OrderFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/vedant-nage/OrderFlow/actions/workflows/ci.yml)
+
 OrderFlow is a multi-tenant order and payment backend for small storefronts. It
 uses PostgreSQL transactions to reserve stock, request idempotency keys to
 deduplicate retries, a transactional outbox to publish events, and SQS
@@ -7,29 +9,13 @@ dead-letter queues to retain messages that repeatedly fail.
 
 ## Architecture
 
-```text
-Storefront / Admin
-       |
-       +--> Order Service :3001 -- PostgreSQL
-       |                             |
-       |                         outbox_events
-       |                             |
-       |                       Outbox Worker
-       |                             |
-       +--> Payment Service :3002 <--+--> SQS payment queue --> Razorpay
-       |        |                                          webhook
-       |        +--> expiry / reconciliation jobs             |
-       |                                                       v
-       +--> Notification Service :3003 <-- SQS notification queue
-                  |                           |
-                SMTP                    DLQ queues
-```
+![OrderFlow system architecture](./system-architecture.svg)
 
 `services/order-service/src/openapi.ts` defines the OpenAPI 3 document. The
 Swagger UI is at `http://localhost:3001/api-docs`, and the JSON document is at
 `http://localhost:3001/openapi.json`.
 
-## Run locally
+## Quick start
 
 Requirements: Docker Desktop with the Linux container engine enabled.
 
@@ -39,10 +25,10 @@ docker compose up --build -d
 docker compose ps
 ```
 
-Compose starts PostgreSQL, LocalStack SQS, the database migration runner, all
-three APIs, the outbox worker, both React apps, Prometheus, and Grafana. The migrations are tracked in
-`schema_migrations`, so `002_payment_and_consumers.sql` runs on existing local
-database volumes as well as fresh databases.
+Compose starts PostgreSQL, LocalStack SQS, database migrations, the three APIs,
+the outbox worker, both React apps, Prometheus, and Grafana. Migrations are
+tracked in `schema_migrations` and run on existing local database volumes as
+well as fresh databases.
 
 Local endpoints:
 
@@ -66,22 +52,20 @@ admin dashboard uses the tenant API key for order, inventory, and payment data;
 the DLQ count is an infrastructure-wide Prometheus metric and never exposes
 message contents.
 
-The demo storefront and admin dashboard both have a **Connect** panel. Run the
-tenant command below, create at least one product in Swagger, then paste the
-returned key into the app. The storefront lets you submit a single-item order
-without building a cart; its local payment button only simulates a successful
-test payment and does not charge a card. The admin app shows tenant orders and
-inventory and lets you adjust stock.
-
 Create a tenant API key; it is only displayed once:
 
 ```powershell
 docker compose exec order-service node dist/scripts/create-tenant.js "Demo Store"
 ```
 
-Use the returned key as `X-API-Key`. Create products with `POST /products`,
-then create an order with `POST /orders` and an `Idempotency-Key` header.
-Prices and totals are integer minor units (paise for INR).
+Copy the returned key into the **Connect** panel in either app or send it as
+`X-API-Key`. Create products with `POST /products` in Swagger, then use the
+storefront to place a single-item order. Its local payment button simulates a
+test payment and does not charge a card. The admin dashboard shows tenant
+orders and inventory and lets you adjust stock.
+
+For a direct API order, include an `Idempotency-Key` header. Prices and totals
+are integer minor units (paise for INR).
 
 ```powershell
 $headers = @{
@@ -110,6 +94,19 @@ subscribe to `payment.captured` and `payment.failed`.
 Set `SMTP_URL` and `MAIL_FROM` to deliver order status email. If SMTP or a
 customer email is not configured, notification deliveries are explicitly marked
 `SKIPPED` rather than reported as sent.
+
+## Design decisions
+
+- **Transactional outbox:** order changes and their events commit together, so
+  a process crash cannot lose the event before it reaches SQS.
+- **Idempotency keys:** a tenant-scoped key and request hash make safe retries
+  return the original order instead of creating another one.
+- **Stock row locking:** PostgreSQL locks products while reserving stock, so
+  concurrent orders cannot reserve more than is available.
+- **Integer minor units:** prices avoid floating-point rounding in payment
+  amounts and order totals.
+- **Payment retries and expiry:** failed attempts leave an order pending for a
+  retry; expiry releases reserved stock, while a late capture requests a refund.
 
 ## API
 
@@ -156,30 +153,33 @@ random bytes, and only SHA-256 hashes are stored. Order creation requires
 - Razorpay pending payments are checked periodically against the gateway.
 - Tenant-scoped order and payment queries prevent cross-tenant record access.
 
-## Build and tests
+## Testing
 
-Install dependencies and build each TypeScript service:
+Install dependencies, then build all four services and both React apps from the
+repository root:
 
 ```powershell
-npm --prefix services/order-service ci
-npm --prefix services/payment-service ci
-npm --prefix services/notification-service ci
-npm --prefix services/outbox-worker ci
-npm --prefix apps/admin-dashboard ci
-npm --prefix apps/demo-storefront ci
+npm ci --prefix services/order-service
+npm ci --prefix services/payment-service
+npm ci --prefix services/notification-service
+npm ci --prefix services/outbox-worker
+npm ci --prefix apps/admin-dashboard
+npm ci --prefix apps/demo-storefront
 npm run build
-npm test
+npm run lint
 ```
 
-`npm run build` builds all four services and both React apps. The manual
-deployment workflow is plan-only by default and requires an approved production
-environment, an AWS OIDC role, an existing S3/DynamoDB Terraform state backend,
-ACM/Route 53 settings, and immutable images for all four backend services.
-Terraform provisions ECS services for Order, Payment, Notification, and Outbox,
-routes `/payments` through the HTTPS load balancer, and configures PostgreSQL,
-SQS with DLQs, CloudWatch logs, and S3. Order Service containers run the
-versioned database migrations under a PostgreSQL advisory lock before starting
-the API, so concurrent task starts do not apply the same migration twice.
+The order and payment unit tests run with `npm test`. Their database-backed
+integration tests run when `DATABASE_URL` is set. Start PostgreSQL and apply
+migrations before those tests:
+
+```powershell
+docker compose up -d postgres
+$env:DATABASE_URL = "postgres://orderflow:orderflow@localhost:5432/orderflow"
+npm run build:order
+npm --prefix services/order-service run db:migrate
+npm test
+```
 
 To enable Razorpay, set the GitHub environment variable `PAYMENT_PROVIDER` to
 `razorpay` and `PAYMENT_SECRETS_ARN` to a Secrets Manager JSON secret containing
@@ -189,18 +189,28 @@ to enable email delivery. Without these optional integration secrets,
 notifications are explicitly skipped and the default payment provider is mock;
 configure real test-mode credentials before accepting real gateway payments.
 
-The Order Service integration tests require a running local PostgreSQL database:
+The k6 scripts exercise health checks, order creation/idempotent replays, and
+stock contention. Start the stack and set a tenant key and an existing product
+ID for order tests:
 
 ```powershell
-$env:DATABASE_URL = "postgres://orderflow:orderflow@localhost:5432/orderflow"
-cd services/order-service
-npm run db:migrate
-npm test
+k6 run load-tests/health.js
+$env:API_KEY = "<tenant-api-key>"
+$env:PRODUCT_ID = "<product-uuid>"
+k6 run load-tests/order-flow.js
 ```
 
-Phase 5 includes Prometheus/Grafana configuration and k6 workload scripts.
-The k6 files define measurable assertions; their thresholds are not a claim of
-load-test results until run against a provisioned test environment.
+`load-tests/stock-concurrency.js` is destructive: use an isolated product with
+stock exactly equal to `VUS * ITERATIONS_PER_VU * QUANTITY`. For example:
+
+```powershell
+$env:VUS = "50"
+$env:ITERATIONS_PER_VU = "1"
+k6 run load-tests/stock-concurrency.js
+```
+
+These scripts define checks and latency thresholds; they do not represent
+completed benchmark results.
 
 ## AWS infrastructure and CI
 
@@ -208,6 +218,16 @@ load-test results until run against a provisioned test environment.
 `.github/workflows` contains CI/deployment workflows. Review and supply the
 required GitHub/AWS secrets before enabling deployment. Terraform configuration
 is not applied by local Compose.
+
+The manual deployment workflow is plan-only by default and requires an approved
+production environment, an AWS OIDC role, an existing S3/DynamoDB Terraform
+state backend, ACM/Route 53 settings, and immutable images for all four backend
+services. Terraform provisions ECS services for Order, Payment, Notification,
+and Outbox, routes `/payments` through the HTTPS load balancer, and configures
+PostgreSQL, SQS with DLQs, CloudWatch logs, and S3. Order Service containers
+run versioned database migrations under a PostgreSQL advisory lock before
+starting the API, so concurrent task starts do not apply the same migration
+twice.
 
 ## Scope and limitations
 
