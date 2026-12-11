@@ -3,6 +3,7 @@ import { createHmac } from 'node:crypto';
 import { pool } from './database';
 import { razorpay } from './razorpay';
 import { processGatewayWebhook } from './payment-events';
+import { selectSettledPayment } from './payment-selection';
 
 const logger = pino({ level: process.env.LOG_LEVEL ?? 'info' });
 let stopping = false;
@@ -41,8 +42,7 @@ async function reconcileOnce(): Promise<void> {
           currency: string;
         }>;
       }).items ?? [];
-      const settled = payments.find((candidate) => candidate.status === 'captured')
-        ?? payments.find((candidate) => candidate.status === 'failed');
+      const settled = selectSettledPayment(payments);
       if (!settled) {
         await pool.query(
           `UPDATE payments SET reconciled_at = NOW()
