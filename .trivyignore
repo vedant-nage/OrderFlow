@@ -1,0 +1,5 @@
+# The public ALB is intentional: it is the HTTPS entry point for external storefronts.
+AWS-0053
+# ECS tasks need HTTPS for AWS/Razorpay APIs and standard SMTP ports for configured mail providers.
+# These egress rules are limited to TCP 443, 25, 465, and 587; internal traffic stays in the VPC.
+AWS-0104

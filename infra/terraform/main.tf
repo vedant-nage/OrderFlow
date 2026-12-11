@@ -36,7 +36,7 @@ resource "aws_subnet" "public" {
   vpc_id                  = aws_vpc.main.id
   availability_zone       = local.availability_zones[count.index]
   cidr_block              = local.public_subnets[count.index]
-  map_public_ip_on_launch = true
+  map_public_ip_on_launch = false
 
   tags = { Name = "${local.name}-public-${count.index + 1}" }
 }
@@ -121,10 +121,11 @@ resource "aws_security_group" "load_balancer" {
   }
 
   egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
+    description = "Forward application traffic within the VPC."
+    from_port   = 3001
+    to_port     = 3002
+    protocol    = "tcp"
+    cidr_blocks = [aws_vpc.main.cidr_block]
   }
 
   tags = { Name = "${local.name}-alb" }
@@ -160,10 +161,67 @@ resource "aws_security_group" "application" {
   }
 
   egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
+    description = "HTTPS access for AWS APIs and payment providers."
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
     cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    description = "SMTP delivery."
+    from_port   = 25
+    to_port     = 25
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    description = "SMTP delivery."
+    from_port   = 465
+    to_port     = 465
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    description = "SMTP delivery."
+    from_port   = 587
+    to_port     = 587
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    description = "Internal service traffic."
+    from_port   = 3001
+    to_port     = 3004
+    protocol    = "tcp"
+    cidr_blocks = [aws_vpc.main.cidr_block]
+  }
+
+  egress {
+    description = "DNS over UDP within the VPC."
+    from_port   = 53
+    to_port     = 53
+    protocol    = "udp"
+    cidr_blocks = [aws_vpc.main.cidr_block]
+  }
+
+  egress {
+    description = "DNS over TCP within the VPC."
+    from_port   = 53
+    to_port     = 53
+    protocol    = "tcp"
+    cidr_blocks = [aws_vpc.main.cidr_block]
+  }
+
+  egress {
+    description = "PostgreSQL access within the VPC."
+    from_port   = 5432
+    to_port     = 5432
+    protocol    = "tcp"
+    cidr_blocks = [aws_vpc.main.cidr_block]
   }
 
   tags = { Name = "${local.name}-app" }
@@ -296,10 +354,21 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "orders" {
   bucket = aws_s3_bucket.orders.id
 
   rule {
+    bucket_key_enabled = true
+
     apply_server_side_encryption_by_default {
-      sse_algorithm = "AES256"
+      sse_algorithm     = "aws:kms"
+      kms_master_key_id = aws_kms_key.orders.arn
     }
   }
+}
+
+resource "aws_kms_key" "orders" {
+  description             = "Encrypts OrderFlow order objects in S3."
+  deletion_window_in_days = 7
+  enable_key_rotation     = true
+
+  tags = { Name = "${local.name}-orders" }
 }
 
 resource "aws_s3_bucket_versioning" "orders" {
@@ -311,11 +380,12 @@ resource "aws_s3_bucket_versioning" "orders" {
 }
 
 resource "aws_lb" "main" {
-  name               = substr("${local.name}-alb", 0, 32)
-  internal           = false
-  load_balancer_type = "application"
-  security_groups    = [aws_security_group.load_balancer.id]
-  subnets            = aws_subnet.public[*].id
+  name                       = substr("${local.name}-alb", 0, 32)
+  internal                   = false
+  load_balancer_type         = "application"
+  drop_invalid_header_fields = true
+  security_groups            = [aws_security_group.load_balancer.id]
+  subnets                    = aws_subnet.public[*].id
 
   tags = { Name = "${local.name}-alb" }
 }
@@ -507,6 +577,11 @@ resource "aws_iam_role_policy" "application_access" {
         Effect   = "Allow"
         Action   = ["s3:ListBucket"]
         Resource = aws_s3_bucket.orders.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey", "kms:DescribeKey"]
+        Resource = aws_kms_key.orders.arn
       }
     ]
   })
