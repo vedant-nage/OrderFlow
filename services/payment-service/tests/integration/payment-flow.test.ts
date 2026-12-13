@@ -77,7 +77,7 @@ suite('payment flow integration', () => {
       `INSERT INTO order_items
          (tenant_id, order_id, product_id, product_sku, product_name,
           quantity, unit_price_cents, line_total_cents)
-       VALUES ($1, $2, $3, $4, 'Integration product', 2, $5, $5 * 2)`,
+       VALUES ($1, $2, $3, $4, 'Integration product', 2, $5::BIGINT, $5::BIGINT * 2::BIGINT)`,
       [tenantId, orderId, productId, `payment-${productId}`, amountCents],
     );
     await pool.query(

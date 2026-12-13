@@ -418,26 +418,26 @@ resource "aws_lb_target_group" "application" {
     unhealthy_threshold = 3
   }
 
-  resource "aws_lb_target_group" "payments" {
-    name        = substr("${local.name}-payments", 0, 32)
-    port        = 3002
-    protocol    = "HTTP"
-    target_type = "ip"
-    vpc_id      = aws_vpc.main.id
+  tags = { Name = "${local.name}-app" }
+}
 
-    health_check {
-      enabled             = true
-      path                = "/health"
-      matcher             = "200-399"
-      interval            = 30
-      healthy_threshold   = 2
-      unhealthy_threshold = 3
-    }
+resource "aws_lb_target_group" "payments" {
+  name        = substr("${local.name}-payments", 0, 32)
+  port        = 3002
+  protocol    = "HTTP"
+  target_type = "ip"
+  vpc_id      = aws_vpc.main.id
 
-    tags = { Name = "${local.name}-payments" }
+  health_check {
+    enabled             = true
+    path                = "/health"
+    matcher             = "200-399"
+    interval            = 30
+    healthy_threshold   = 2
+    unhealthy_threshold = 3
   }
 
-  tags = { Name = "${local.name}-app" }
+  tags = { Name = "${local.name}-payments" }
 }
 
 resource "aws_lb_listener" "http" {
