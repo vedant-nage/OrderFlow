@@ -40,15 +40,27 @@ suite('payment flow integration', () => {
   });
 
   afterEach(async () => {
-    if (eventIds.length) {
-      await pool.query(
-        `DELETE FROM webhook_events
-         WHERE gateway = 'razorpay' AND event_id = ANY($1::varchar[])`,
-        [eventIds],
-      );
-    }
-    if (tenantId) {
-      await pool.query('DELETE FROM tenants WHERE id = $1', [tenantId]);
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      if (eventIds.length) {
+        await client.query(
+          `DELETE FROM webhook_events
+           WHERE gateway = 'razorpay' AND event_id = ANY($1::varchar[])`,
+          [eventIds],
+        );
+      }
+      if (tenantId) {
+        // Remove product references before tenant cascades delete products.
+        await client.query('DELETE FROM order_items WHERE tenant_id = $1', [tenantId]);
+        await client.query('DELETE FROM tenants WHERE id = $1', [tenantId]);
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
     }
   });
 

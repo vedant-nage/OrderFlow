@@ -48,7 +48,7 @@ app.use(pinoHttp({
   },
   serializers: {
     req(request) {
-      return { id: request.id, method: request.method, url: request.url };
+      return { id: request.id, method: request.method, url: request.url?.split('?', 1)[0] };
     },
   },
 }));
